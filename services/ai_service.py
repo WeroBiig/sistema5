@@ -1,91 +1,268 @@
+import os
+from openai import OpenAI
+
+
 class AIService:
-    def build_market_summary(self, market_data):
+    def __init__(self):
+        api_key = os.getenv("OPENAI_API_KEY")
+        self.client = OpenAI(api_key=api_key) if api_key else None
+
+    def build_prompt(self, market_summary: str) -> str:
+        return f"""
+Ты аналитик криптовалютного рынка.
+
+Проанализируй рыночную сводку и дай ответ в 4 блоках:
+1. Общая картина рынка
+2. Кто доминирует: покупатели или продавцы
+3. Есть ли признаки активности крупных игроков
+4. Краткий вывод по текущей ситуации
+
+Пиши строго по данным, без фантазий.
+
+Рыночная сводка:
+{market_summary}
+""".strip()
+
+    def build_news_prompt(self, news_summary: str, news_items_text: str) -> str:
+        return f"""
+Ты аналитик криптовалютного рынка.
+
+Ниже дана сводка новостного фона и список новостей по крипторынку.
+
+Сделай аналитический вывод строго по этим данным.
+Не выдумывай факты, не добавляй внешние данные, не фантазируй.
+
+Дай ответ в 5 блоках:
+1. Общая картина новостного фона
+2. Какой сентимент преобладает: bullish, bearish или neutral
+3. Какие темы сейчас главные
+4. Какие риски и драйверы движения цены видны по новостям
+5. Краткий практический вывод для наблюдения за рынком
+
+Сводка новостного фона:
+{news_summary}
+
+Список новостей:
+{news_items_text}
+""".strip()
+
+    def build_global_futures_prompt(
+        self,
+        demand_supply_summary: str,
+        demand_supply_ai: str,
+        news_summary: str,
+        news_ai: str,
+    ) -> str:
+        return f"""
+Ты профессиональный аналитик по торговле BTC/USDT futures.
+
+Ниже переданы данные из двух аналитических модулей:
+1. Спрос и предложение
+2. Новости и информационный фон
+
+Также переданы отдельные AI-выводы по каждому модулю.
+
+Твоя задача:
+- сделать общий аналитический вывод именно для торговли фьючерсами на Bitcoin;
+- опираться только на переданные данные;
+- не добавлять внешние факты;
+- не выдумывать информацию;
+- не писать абстрактно;
+- не давать финансовых гарантий.
+
+Дай ответ строго в 8 блоках:
+
+1. Общая рыночная картина
+2. Что показывает модуль спроса и предложения
+3. Что показывает новостной фон
+4. Совокупная интерпретация
+5. Приоритетный торговый сценарий: LONG / SHORT / WAIT
+6. Что должно подтвердить вход
+7. Что отменяет сценарий или повышает риск
+8. Краткий практический вывод для наблюдения за BTC futures
+
+Данные модуля "Спрос и предложение":
+{demand_supply_summary}
+
+AI-анализ модуля "Спрос и предложение":
+{demand_supply_ai}
+
+Данные модуля "Новости":
+{news_summary}
+
+AI-анализ модуля "Новости":
+{news_ai}
+""".strip()
+
+    def get_analysis(self, market_summary: str) -> str:
+        if not market_summary.strip():
+            return "Нет данных для ИИ-анализа."
+
+        if self.client is None:
+            return self.get_fallback_analysis(
+                market_summary,
+                "Не задан OPENAI_API_KEY"
+            )
+
+        prompt = self.build_prompt(market_summary)
+
+        try:
+            response = self.client.responses.create(
+                model="gpt-5.4",
+                input=prompt,
+            )
+            text = response.output_text.strip()
+            return text if text else "ИИ не вернул текстовый ответ."
+        except Exception as e:
+            return self.get_fallback_analysis(market_summary, str(e))
+
+    def get_news_analysis(self, news_list: list, news_summary: str = "") -> str:
+        if not news_list:
+            return "Нет новостей для ИИ-анализа."
+
+        news_items_text = self._format_news_for_prompt(news_list)
+
+        if self.client is None:
+            return self._build_news_fallback(
+                news_summary,
+                news_items_text,
+                "Не задан OPENAI_API_KEY"
+            )
+
+        prompt = self.build_news_prompt(news_summary, news_items_text)
+
+        try:
+            response = self.client.responses.create(
+                model="gpt-5.4",
+                input=prompt,
+            )
+            text = response.output_text.strip()
+            return text if text else "ИИ не вернул текстовый ответ."
+        except Exception as e:
+            return self._build_news_fallback(news_summary, news_items_text, str(e))
+
+    def get_global_futures_analysis(
+        self,
+        demand_supply_summary: str,
+        demand_supply_ai: str,
+        news_summary: str,
+        news_ai: str,
+    ) -> str:
+        if not any([
+            demand_supply_summary.strip(),
+            demand_supply_ai.strip(),
+            news_summary.strip(),
+            news_ai.strip(),
+        ]):
+            return "Нет данных для общего ИИ-анализа."
+
+        if self.client is None:
+            return self._build_global_fallback(
+                demand_supply_summary,
+                demand_supply_ai,
+                news_summary,
+                news_ai,
+                "Не задан OPENAI_API_KEY",
+            )
+
+        prompt = self.build_global_futures_prompt(
+            demand_supply_summary=demand_supply_summary,
+            demand_supply_ai=demand_supply_ai,
+            news_summary=news_summary,
+            news_ai=news_ai,
+        )
+
+        try:
+            response = self.client.responses.create(
+                model="gpt-5.4",
+                input=prompt,
+            )
+            text = response.output_text.strip()
+            return text if text else "ИИ не вернул текстовый ответ."
+        except Exception as e:
+            return self._build_global_fallback(
+                demand_supply_summary,
+                demand_supply_ai,
+                news_summary,
+                news_ai,
+                str(e),
+            )
+
+    def _format_news_for_prompt(self, news_list: list) -> str:
         lines = []
-        lines.append("BTC/USDT")
-        lines.append("")
 
-        for exchange_key in ["binance", "htx", "bybit"]:
-            exchange_data = market_data.get(exchange_key, {})
-            exchange_name = exchange_data.get("exchange", exchange_key)
+        for index, item in enumerate(news_list[:20], start=1):
+            title = item.get("title", "Без заголовка")
+            source = item.get("source", "Неизвестный источник")
+            published_at = item.get("published_at", "")
+            category = item.get("category", "")
+            impact = item.get("impact", "neutral")
+            importance = item.get("importance", 0)
+            summary = item.get("summary", "")
 
-            aggressive = exchange_data.get("aggressive", {})
-            volume = exchange_data.get("volume", {})
-            whales = exchange_data.get("whales", [])
-
-            lines.append(f"{exchange_name}:")
-            lines.append(f"- buy quote: {aggressive.get('buy_quote', 0):,.2f} USDT")
-            lines.append(f"- sell quote: {aggressive.get('sell_quote', 0):,.2f} USDT")
-            lines.append(f"- 5m quote volume: {volume.get('total_quote_volume', 0):,.2f} USDT")
-            lines.append(f"- whales count: {len(whales)}")
-            lines.append("")
-
-        lines.append("Сделай вывод по рынку:")
-        lines.append("1. Кто сильнее — покупатели или продавцы")
-        lines.append("2. Подтверждается ли движение объёмом")
-        lines.append("3. Есть ли крупные сделки")
-        lines.append("4. Какой предварительный вывод по BTC/USDT")
+            lines.append(
+                f"{index}. "
+                f"Заголовок: {title}\n"
+                f"Источник: {source}\n"
+                f"Время: {published_at}\n"
+                f"Категория: {category}\n"
+                f"Влияние: {impact}\n"
+                f"Важность: {importance}\n"
+                f"Описание: {summary}\n"
+            )
 
         return "\n".join(lines)
 
-    def analyze_market_data(self, market_data):
-        summary_text = self.build_market_summary(market_data)
-
-        total_buy = 0.0
-        total_sell = 0.0
-        total_volume = 0.0
-        whales_count = 0
-
-        for exchange_key in ["binance", "htx", "bybit"]:
-            exchange_data = market_data.get(exchange_key, {})
-            aggressive = exchange_data.get("aggressive", {})
-            volume = exchange_data.get("volume", {})
-            whales = exchange_data.get("whales", [])
-
-            total_buy += aggressive.get("buy_quote", 0.0)
-            total_sell += aggressive.get("sell_quote", 0.0)
-            total_volume += volume.get("total_quote_volume", 0.0)
-            whales_count += len(whales)
-
-        if total_buy > total_sell:
-            pressure = "Покупатели сейчас выглядят сильнее продавцов."
-        elif total_buy < total_sell:
-            pressure = "Продавцы сейчас выглядят сильнее покупателей."
-        else:
-            pressure = "Баланс покупателей и продавцов близок к нейтральному."
-
-        if total_volume > 0:
-            volume_comment = f"Суммарный объём по трём биржам: {total_volume:,.2f} USDT."
-        else:
-            volume_comment = "Объём пока не определён."
-
-        whales_comment = f"Количество крупных сделок: {whales_count}."
-
-        if total_buy > total_sell and whales_count > 0:
-            final_conclusion = (
-                "Предварительный вывод: рынок получает поддержку со стороны спроса, "
-                "но решение нужно подтверждать следующими обновлениями."
-            )
-        elif total_buy < total_sell:
-            final_conclusion = (
-                "Предварительный вывод: давление продавцов выше, "
-                "поэтому риск снижения остаётся повышенным."
-            )
-        else:
-            final_conclusion = (
-                "Предварительный вывод: рынок пока без явного преимущества одной стороны."
-            )
-
-        result_lines = [
-            "Вывод ИИ",
+    def _build_news_fallback(self, news_summary: str, news_items_text: str, error: str = "") -> str:
+        result = [
+            "ИИ-анализ новостей временно недоступен.",
             "",
-            "Сводка, отправляемая в ИИ:",
-            summary_text,
+            "Резервный локальный вывод:",
+            news_summary if news_summary else "Сводка новостей отсутствует.",
             "",
-            "Аналитическое заключение:",
-            f"1. Давление рынка: {pressure}",
-            f"2. Объём: {volume_comment}",
-            f"3. Крупные сделки: {whales_comment}",
-            f"4. Итог: {final_conclusion}",
+            "Переданные новости:",
+            news_items_text
         ]
+        if error:
+            result.extend(["", f"Ошибка: {error}"])
+        return "\n".join(result)
 
-        return "\n".join(result_lines)
+    def _build_global_fallback(
+        self,
+        demand_supply_summary: str,
+        demand_supply_ai: str,
+        news_summary: str,
+        news_ai: str,
+        error: str = "",
+    ) -> str:
+        result = [
+            "Общий ИИ-анализ BTC futures временно недоступен.",
+            "",
+            "Резервный локальный вывод:",
+            "",
+            "=== Спрос и предложение: summary ===",
+            demand_supply_summary if demand_supply_summary else "Нет данных.",
+            "",
+            "=== Спрос и предложение: AI ===",
+            demand_supply_ai if demand_supply_ai else "Нет данных.",
+            "",
+            "=== Новости: summary ===",
+            news_summary if news_summary else "Нет данных.",
+            "",
+            "=== Новости: AI ===",
+            news_ai if news_ai else "Нет данных.",
+        ]
+        if error:
+            result.extend(["", f"Ошибка: {error}"])
+        return "\n".join(result)
+
+    def get_fallback_analysis(self, market_summary: str, error: str = "") -> str:
+        result = [
+            "ИИ-анализ временно недоступен.",
+            "",
+            "Резервный локальный вывод:",
+            market_summary
+        ]
+        if error:
+            result.extend(["", f"Ошибка: {error}"])
+        return "\n".join(result)

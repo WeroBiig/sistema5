@@ -1,8 +1,10 @@
 import tkinter as tk
-from tkinter import ttk
+from tkinter import ttk, messagebox
 import requests
 
 from modules.demand_supply_view import DemandSupplyView
+from modules.news_view import NewsView
+from services.global_analysis_service import GlobalAnalysisService
 
 BINANCE_PRICE_URL = "https://api.binance.com/api/v3/ticker/price?symbol=BTCUSDT"
 UPDATE_INTERVAL_MS = 5000
@@ -36,6 +38,9 @@ class MainWindow:
         ]
 
         self.current_view = None
+        self.demand_supply_view = None
+        self.news_view = None
+        self.global_analysis_service = GlobalAnalysisService()
 
         self.build_ui()
         self.update_price()
@@ -60,7 +65,7 @@ class MainWindow:
 
     def build_left(self, parent):
         parent.columnconfigure(0, weight=1)
-        parent.rowconfigure(4, weight=1)
+        parent.rowconfigure(5, weight=1)
 
         ttk.Label(parent, text="Bitcoin", font=("Arial", 12, "bold")).grid(
             row=0, column=0, pady=(0, 2), sticky="ew"
@@ -76,8 +81,14 @@ class MainWindow:
         self.chart_canvas = tk.Canvas(parent, width=300, height=150, bg="white")
         self.chart_canvas.grid(row=3, column=0, pady=(0, 10), sticky="ew")
 
+        ttk.Button(
+            parent,
+            text="Анализ ИИ",
+            command=self.open_global_ai_analysis_window
+        ).grid(row=4, column=0, pady=(0, 10), sticky="ew")
+
         buttons_block = ttk.Frame(parent)
-        buttons_block.grid(row=4, column=0, sticky="nsew")
+        buttons_block.grid(row=5, column=0, sticky="nsew")
 
         buttons_block.columnconfigure(0, weight=1)
         buttons_block.rowconfigure(0, weight=1)
@@ -134,8 +145,15 @@ class MainWindow:
         self.clear_content_frame()
 
         if name == "Спрос и предложение":
-            self.current_view = DemandSupplyView(self.content_frame)
+            self.demand_supply_view = DemandSupplyView(self.content_frame)
+            self.current_view = self.demand_supply_view
             self.current_view.grid(row=0, column=0, sticky="nsew")
+
+        elif name == "Новости и информационный фон":
+            self.news_view = NewsView(self.content_frame)
+            self.current_view = self.news_view
+            self.current_view.grid(row=0, column=0, sticky="nsew")
+
         else:
             placeholder = ttk.Frame(self.content_frame, padding=12)
             placeholder.grid(row=0, column=0, sticky="nsew")
@@ -193,6 +211,90 @@ class MainWindow:
             points += [x, y]
 
         self.chart_canvas.create_line(points)
+
+    def open_global_ai_analysis_window(self):
+        demand_supply_summary = self._safe_get_text(
+            self.demand_supply_view,
+            "get_summary_for_ai"
+        )
+        demand_supply_ai = self._safe_get_text(
+            self.demand_supply_view,
+            "get_ai_analysis_text"
+        )
+        news_summary = self._safe_get_text(
+            self.news_view,
+            "get_summary_for_ai"
+        )
+        news_ai = self._safe_get_text(
+            self.news_view,
+            "get_ai_analysis_text"
+        )
+
+        if not any([demand_supply_summary, demand_supply_ai, news_summary, news_ai]):
+            messagebox.showinfo(
+                "Информация",
+                "Нет данных для общего ИИ-анализа.\n"
+                "Открой модули и сформируй в них данные."
+            )
+            return
+
+        result = self.global_analysis_service.build_global_analysis(
+            demand_supply_summary=demand_supply_summary,
+            demand_supply_ai=demand_supply_ai,
+            news_summary=news_summary,
+            news_ai=news_ai,
+        )
+
+        self._show_global_analysis_window(result)
+
+    def _show_global_analysis_window(self, analysis_text: str):
+        window = tk.Toplevel(self.root)
+        window.title("Общий ИИ-анализ BTC Futures")
+        window.geometry("820x620")
+
+        container = ttk.Frame(window, padding=10)
+        container.pack(fill="both", expand=True)
+
+        container.columnconfigure(0, weight=1)
+        container.rowconfigure(0, weight=1)
+
+        text_widget = tk.Text(container, wrap="word", font=("Arial", 11))
+        text_widget.grid(row=0, column=0, sticky="nsew")
+
+        scrollbar = ttk.Scrollbar(container, orient="vertical", command=text_widget.yview)
+        scrollbar.grid(row=0, column=1, sticky="ns")
+
+        text_widget.configure(yscrollcommand=scrollbar.set)
+        text_widget.insert("1.0", analysis_text)
+        text_widget.configure(state="disabled")
+
+        text_widget.bind(
+            "<MouseWheel>",
+            lambda event: self._scroll_text_widget(text_widget, event)
+        )
+
+    def _scroll_text_widget(self, widget, event):
+        widget.yview_scroll(int(-1 * (event.delta / 120)), "units")
+        return "break"
+
+    def _safe_get_text(self, view_obj, method_name: str) -> str:
+        if view_obj is None:
+            return ""
+
+        method = getattr(view_obj, method_name, None)
+        if callable(method):
+            try:
+                value = method()
+                return value.strip() if isinstance(value, str) else ""
+            except Exception:
+                return ""
+
+        return ""
+
+    def stop(self):
+        if self.update_job is not None:
+            self.root.after_cancel(self.update_job)
+            self.update_job = None
 
 
 def main():

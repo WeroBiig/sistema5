@@ -11,7 +11,11 @@ class DemandSupplyView(ttk.Frame):
 
         self.service = MarketDataService(whale_threshold_usdt=100000)
         self.ai_service = AIService()
+
         self.latest_market_data = None
+        self.latest_summary_text = ""
+        self.latest_ai_analysis_text = ""
+
         self.ai_window = None
         self.ai_text = None
         self.active_mousewheel_target = None
@@ -43,7 +47,10 @@ class DemandSupplyView(ttk.Frame):
 
         ttk.Label(
             summary_frame,
-            text="Ниже показаны последние сделки, агрессивные сделки, объёмы и крупные сделки по Binance, HTX и Bybit.",
+            text=(
+                "Ниже показаны последние сделки, агрессивные сделки, объёмы "
+                "и крупные сделки по Binance, HTX и Bybit."
+            ),
             wraplength=420,
             justify="left"
         ).pack(anchor="w")
@@ -243,73 +250,161 @@ class DemandSupplyView(ttk.Frame):
             )
 
             self.update_summary(data)
+            self.latest_summary_text = self.build_market_summary(data)
             self.info_label.config(text="Готово")
 
         except Exception as exc:
             self.info_label.config(text=f"Ошибка: {exc}")
+
+    def build_market_summary(self, data):
+        total_buy_quote = (
+            data["binance"]["aggressive"]["buy_quote"] +
+            data["htx"]["aggressive"]["buy_quote"] +
+            data["bybit"]["aggressive"]["buy_quote"]
+        )
+        total_sell_quote = (
+            data["binance"]["aggressive"]["sell_quote"] +
+            data["htx"]["aggressive"]["sell_quote"] +
+            data["bybit"]["aggressive"]["sell_quote"]
+        )
+
+        total_buy_count = (
+            data["binance"]["aggressive"]["buy_count"] +
+            data["htx"]["aggressive"]["buy_count"] +
+            data["bybit"]["aggressive"]["buy_count"]
+        )
+        total_sell_count = (
+            data["binance"]["aggressive"]["sell_count"] +
+            data["htx"]["aggressive"]["sell_count"] +
+            data["bybit"]["aggressive"]["sell_count"]
+        )
+
+        whales_count = (
+            len(data["binance"]["whales"]) +
+            len(data["htx"]["whales"]) +
+            len(data["bybit"]["whales"])
+        )
+
+        if total_buy_quote > total_sell_quote:
+            pressure = "Преобладают агрессивные покупатели."
+        elif total_buy_quote < total_sell_quote:
+            pressure = "Преобладают агрессивные продавцы."
+        else:
+            pressure = "Давление примерно нейтральное."
+
+        summary = f"""
+Общая ситуация по BTC/USDT на Binance, HTX и Bybit.
+
+Суммарный buy quote: {total_buy_quote:,.2f} USDT
+Суммарный sell quote: {total_sell_quote:,.2f} USDT
+
+Суммарный buy count: {total_buy_count}
+Суммарный sell count: {total_sell_count}
+
+Количество крупных сделок (whales): {whales_count}
+
+Текущее давление:
+{pressure}
+
+Детализация по биржам:
+
+Binance:
+{self.format_aggressive("Binance", data["binance"]["aggressive"])}
+
+Whales Binance:
+{self.format_whales("Binance", data["binance"]["whales"])}
+
+HTX:
+{self.format_aggressive("HTX", data["htx"]["aggressive"])}
+
+Whales HTX:
+{self.format_whales("HTX", data["htx"]["whales"])}
+
+Bybit:
+{self.format_aggressive("Bybit", data["bybit"]["aggressive"])}
+
+Whales Bybit:
+{self.format_whales("Bybit", data["bybit"]["whales"])}
+""".strip()
+
+        return summary
 
     def show_ai_analysis_window(self):
         if not self.latest_market_data:
             self.info_label.config(text="Сначала загрузите данные")
             return
 
-        ai_result = self.ai_service.analyze_market_data(self.latest_market_data)
+        try:
+            self.info_label.config(text="ИИ анализирует...")
+            self.update_idletasks()
 
-        root = self.winfo_toplevel()
-        root.update_idletasks()
+            summary_text = self.build_market_summary(self.latest_market_data)
+            self.latest_summary_text = summary_text
 
-        main_width = root.winfo_width()
-        main_height = root.winfo_height()
-        main_x = root.winfo_x()
-        main_y = root.winfo_y()
+            ai_result = self.ai_service.get_analysis(summary_text)
+            self.latest_ai_analysis_text = ai_result
 
-        window_width = max(420, int(main_width * 0.5))
-        window_height = max(260, int(main_height * 0.5))
+            root = self.winfo_toplevel()
+            root.update_idletasks()
 
-        pos_x = main_x + int((main_width - window_width) / 2)
-        pos_y = main_y + int((main_height - window_height) / 2)
+            main_width = root.winfo_width()
+            main_height = root.winfo_height()
+            main_x = root.winfo_x()
+            main_y = root.winfo_y()
 
-        if self.ai_window is not None and self.ai_window.winfo_exists():
-            self.ai_window.deiconify()
-            self.ai_window.lift()
-            self.ai_text.config(state="normal")
-            self.ai_text.delete("1.0", tk.END)
+            window_width = max(420, int(main_width * 0.5))
+            window_height = max(260, int(main_height * 0.5))
+
+            pos_x = main_x + int((main_width - window_width) / 2)
+            pos_y = main_y + int((main_height - window_height) / 2)
+
+            if self.ai_window is not None and self.ai_window.winfo_exists():
+                self.ai_window.deiconify()
+                self.ai_window.lift()
+                self.ai_text.config(state="normal")
+                self.ai_text.delete("1.0", tk.END)
+                self.ai_text.insert("1.0", ai_result)
+                self.ai_text.config(state="disabled")
+                self.info_label.config(text="ИИ-анализ обновлён")
+                return
+
+            self.ai_window = tk.Toplevel(root)
+            self.ai_window.title("Вывод ИИ")
+            self.ai_window.geometry(f"{window_width}x{window_height}+{pos_x}+{pos_y}")
+            self.ai_window.transient(root)
+
+            self.ai_window.columnconfigure(0, weight=1)
+            self.ai_window.rowconfigure(1, weight=1)
+
+            title_label = ttk.Label(
+                self.ai_window,
+                text="Аналитическое заключение ИИ",
+                font=("Arial", 12, "bold")
+            )
+            title_label.grid(row=0, column=0, sticky="w", padx=10, pady=(10, 6))
+
+            text_frame = ttk.Frame(self.ai_window)
+            text_frame.grid(row=1, column=0, sticky="nsew", padx=10, pady=(0, 10))
+            text_frame.columnconfigure(0, weight=1)
+            text_frame.rowconfigure(0, weight=1)
+
+            self.ai_text = tk.Text(text_frame, wrap="word", font=("Arial", 10))
+            self.ai_text.grid(row=0, column=0, sticky="nsew")
+
+            scrollbar = ttk.Scrollbar(text_frame, orient="vertical", command=self.ai_text.yview)
+            scrollbar.grid(row=0, column=1, sticky="ns")
+            self.ai_text.configure(yscrollcommand=scrollbar.set)
+
+            self.ai_text.bind("<Enter>", lambda event: self._bind_mousewheel_to_widget(self.ai_text))
+            self.ai_text.bind("<Leave>", lambda event: self._unbind_mousewheel_if_needed())
+
             self.ai_text.insert("1.0", ai_result)
             self.ai_text.config(state="disabled")
-            return
 
-        self.ai_window = tk.Toplevel(root)
-        self.ai_window.title("Вывод ИИ")
-        self.ai_window.geometry(f"{window_width}x{window_height}+{pos_x}+{pos_y}")
-        self.ai_window.transient(root)
+            self.info_label.config(text="ИИ-анализ готов")
 
-        self.ai_window.columnconfigure(0, weight=1)
-        self.ai_window.rowconfigure(1, weight=1)
-
-        title_label = ttk.Label(
-            self.ai_window,
-            text="Аналитическое заключение ИИ",
-            font=("Arial", 12, "bold")
-        )
-        title_label.grid(row=0, column=0, sticky="w", padx=10, pady=(10, 6))
-
-        text_frame = ttk.Frame(self.ai_window)
-        text_frame.grid(row=1, column=0, sticky="nsew", padx=10, pady=(0, 10))
-        text_frame.columnconfigure(0, weight=1)
-        text_frame.rowconfigure(0, weight=1)
-
-        self.ai_text = tk.Text(text_frame, wrap="word", font=("Arial", 10))
-        self.ai_text.grid(row=0, column=0, sticky="nsew")
-
-        scrollbar = ttk.Scrollbar(text_frame, orient="vertical", command=self.ai_text.yview)
-        scrollbar.grid(row=0, column=1, sticky="ns")
-        self.ai_text.configure(yscrollcommand=scrollbar.set)
-
-        self.ai_text.bind("<Enter>", lambda event: self._bind_mousewheel_to_widget(self.ai_text))
-        self.ai_text.bind("<Leave>", lambda event: self._unbind_mousewheel_if_needed())
-
-        self.ai_text.insert("1.0", ai_result)
-        self.ai_text.config(state="disabled")
+        except Exception as exc:
+            self.info_label.config(text=f"Ошибка ИИ: {exc}")
 
     def close_ai_window(self):
         if self.ai_window is not None and self.ai_window.winfo_exists():
@@ -420,3 +515,9 @@ class DemandSupplyView(ttk.Frame):
             )
 
         return "\n".join(lines)
+
+    def get_summary_for_ai(self) -> str:
+        return self.latest_summary_text.strip()
+
+    def get_ai_analysis_text(self) -> str:
+        return self.latest_ai_analysis_text.strip()
